@@ -1,12 +1,6 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
-    <title>Minhas Reservas - SENAC</title>
-</head>
-<body class="bg-light">
+{% extends "base.html" %}
+
+{% block conteudo %}
     <div class="container mt-5">
         <div class="d-flex justify-content-between align-items-center mb-4">
             <h2>Minhas Reservas</h2>
@@ -58,22 +52,152 @@
                                     </span>
                                     {% endif %}
                                 </td>
+
+                                <!--Coluna Ações-->
+                                <td>
+                                    {% if reserva.status == 'Confirmada' %}
+                                        <div class="d-flex gap-2">
+                                            <a href="{{ url_for('editar_reserva', id_reserva=reserva.id_reserva)}}"
+                                            class="btn btn-warning btn-sm">
+                                            Editar
+                                            </a>
+
+                                            <!-- Botão Cancelar-->
+                                            <button
+                                                type="button"
+                                                class="btn btn-danger btn-sm"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#cancelar{{ reserva.id_reserva }}"
+                                                >
+                                                Cancelar
+                                            </button>
+                                        </div>
+                                    {% else %}
+                                        <span class="text-muted">
+                                            Indisponível
+                                        </span>
+                                    {% endif %}
+                                </td>
                             </tr>
                             {% endfor %}
                         </tbody>
                     </table>
                 </div>
+
+            <!-- Modal de Cancelamento -->
+                {% for reserva in reservas %}
+
+                {% if reserva.status == 'Confirmada' %}
+                <div class="modal fade"
+                        id="cancelar{{ reserva.id_reserva }}"
+                        tabindex="-1"
+                        aria-hidden="true">
+                        
+                        <div class="modal-dialog">
+                        
+                            <div class="modal-content">
+                        
+                                <!-- Cabeçalho do Modal-->
+                                <div class="modal-header">
+                                    
+                                    <h5 class="modal-title">
+                                        Confirmar cancelamento
+                                    </h5>
+                                    
+                                    <button
+                                        type="button"
+                                        class="btn-close"
+                                        data-bs-dismiss="modal"
+                                        aria-label="Fechar">
+                                    </button>
+                                </div>
+
+                                <!-- Corpo do Modal -->
+                                <div class="modal-body">
+                                    <p>
+                                        Deseja realmente cancelar a Reserva
+                                        <strong>#{{ reserva.id_reserva }}</strong>
+                                    </p>
+                                    
+                                    <p>
+                                        <strong>Sala:</strong>
+                                        {{ reserva.nome_sala }}
+                                    </p>
+
+                                    <p>
+                                        <strong>Data:</strong>
+                                        {{ reserva.data_reserva.strftime('%d/%m%Y')}}
+                                    </p>
+
+                                    <p>
+                                        <strong>Horário:</strong>
+                                        {{ reserva.hora_inicio}} às {{ reserva.hora_fim}}
+                                    </p>
+
+                                    <p class="text-muted">
+                                        O registro continuará no histórico
+                                    </p>
+
+                                </div>
+
+                                <!-- Rodapé do Modal-->
+                                <div class="modal-footer">
+
+                                    <button
+                                        type="button"
+                                        class="btn btn-secondary"
+                                        data-bs-dismiss="modal"
+                                        >Voltar
+                                    </button>
+
+                                    <!-- Formulário de Cancelamento -->
+                                    <form
+                                        method="POST"
+                                        action="{{ url_for('cancelar_reserva',id_reserva=reserva.id_reserva) }}"
+                                        >
+                                        {% if csrf_token is defined %}
+                                            <input
+                                                type="hidden"
+                                                name="csrf_token"
+                                                value="{{ csrf_token() }}">
+                                        {% endif %}
+
+                                        <button
+                                            type="submit"
+                                            class="btn btn-danger">
+                                            Confirmar cancelamento
+                                        </button>
+
+                                    </form>
+
+                                </div>
+
+                            </div>
+                        
+                        </div>
+
+                    </div>
+                    
+                    {% endif %}
+                
+                    {% endfor %}
+
                 {% else %}
+    
                 <div class="alert alert-info">
                     Você ainda não possui reservas cadastradas.
                 </div>
-                {% endif %}
+            {% endif %}
+
             </div>
+        
         </div>
+
+        <!-- Botão Voltar -->
         <a href="{{ url_for('listar_salas')}}" class="btn btn-outline-secondary mt-3">
             Voltar para salas
         </a>
+        
     </div>
     
-</body>
-</html>
+{% endblock %}

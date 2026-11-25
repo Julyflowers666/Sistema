@@ -7,7 +7,7 @@ import mysql.connector
 from werkzeug.security import check_password_hash
 from dotenv import load_dotenv
 from functools import wraps
-
+from datetime import timedelta
 
     
 load_dotenv()
@@ -16,6 +16,10 @@ app = Flask(__name__)
 app.secret_key = os.environ["FLASK_SECRET_KEY"]
 if not app.secret_key:
     raise RuntimeError("Configure a CHAVE SECRETA no arquivo .env")
+
+SUPERUSUARIO = 1
+ADMINISTRATIVO = 2
+DOCENTE = 3
 
 def login_obrigatorio(funcao):
     @wraps(funcao)
@@ -27,6 +31,24 @@ def login_obrigatorio(funcao):
         return funcao(*args,**kwargs)
 
     return verificar
+
+def perfil_obrigatorio(*perfis_permitidos):
+    def decorador(funcao):
+        @wraps(funcao)
+        def verificar_perfil(*args, **kwargs):
+            #Verificar se o usuario está autenticado
+            if "id_usuario" not in session:
+                flash("Realize o login para continuar.", "warning")
+                return redirect(url_for("login"))
+            #Recupera o perfil do usuário
+            perfil_usuario = session.get("id_perfil")
+            #Verifica se o perfil possui permissão
+            if perfil_usuario not in perfis_permitidos:
+                flash("Você não possui permissão para acessar esta página.", "danger")
+                return redirect(url_for("dashboard"))
+            return funcao(*args, **kwargs)
+        return verificar_perfil
+    return decorador
 
 def conectar_banco():
 #ABRE A CONEXÃO COM MYSQL USANDO O ARQUIVO .ENV
@@ -40,6 +62,12 @@ def conectar_banco():
 @app.route("/")
 def inicio():
     return "<h1>Bem-Vindo ao Senac Reserva</h1>"
+
+@app.route("/administracao")
+@perfil_obrigatorio(SUPERUSUARIO, ADMINISTRATIVO)
+def administracao():
+    return render_template("administracao.html")
+
 
 @app.route("/salas")
 @login_obrigatorio
@@ -135,7 +163,14 @@ def reservar():
             return redirect("/reservas")
 
         #confere se o usuario temporario existe
-        cursor.execute('SELECT id_usuario FROM usuario WHERE id_usuario = %s AND ativo = 1')
+        cursor.execute(
+            """
+            SELECT id_usuario
+            FROM usuario
+            WHERE id_usuario = %s AND ativo = 1
+            """,
+            (id_usuario,)
+        )
         if cursor.fetchone() is None:
             conexao.rollback()
             flash("Usuario de teste nao cadastrado")
@@ -164,7 +199,7 @@ def reservar():
             horario_inicio, horario_fim, id_sala, id_usuario, data_reserva, status, finalidade)
             VALUES
             (%s, %s , %s , %s , %s , %s , %s)""",(
-            horario_inicio, horario_fim, id_sala, data_reserva, "Confirmada", finalidade
+            horario_inicio, horario_fim, id_sala, id_usuario, data_reserva, "Confirmada", finalidade
             ))
         conexao.commit()
 
@@ -180,8 +215,11 @@ def reservar():
         return redirect("/reservas")
 
     finally:
-        cursor.close()
-        conexao.close()
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None and conexao.is_connected():
+            conexao.close()
 
 @app.route("/login", methods = ["GET", "POST"])
 def login():
@@ -284,6 +322,150 @@ def minhas_reservas():
 @login_obrigatorio
 def dashboard():
     return render_template("dashboard.html")
+
+@app.route("/reservas/<int:id_reserva>/editar", methods=["GET", "POST"])
+@login_obrigatorio
+def editar_reserva(id_reserva):
+    id_usuario = session["id_usuario"]
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = conectar_banco()
+        conexao.start_transaction()
+        cursor = conexao.cursor(dictionary=True)
+
+        id_sala = request.form.get("id_sala", type=int)
+        data_reserva = request.form.get("data_reserva", "")
+        horario_inicio = request.form.get("horario_inicio")
+        horario_fim = request.form.get("horario_fim")
+        finalidade = request.form.get("finalidade", "").strip()
+
+        cursor.execute("""
+            UPDATE reserva
+            SET
+                id_sala = %s,
+                data_reserva = %s,
+                horario_inicio = %s,
+                horario_fim = %s,
+                finalidade = %s
+            WHERE id_reserva = %s
+            AND id_usuario = %s
+        """, (
+            id_sala,
+            data_reserva,
+            horario_inicio,
+            horario_fim,
+            finalidade,
+            id_reserva,
+            id_usuario
+        ))
+
+        conexao.commit()
+
+        flash("Reserva atualizada com sucesso!", "success")
+        return redirect(url_for("minhas_reservas"))
+
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conexao is not None:
+            conexao.close()
+
+def formatar_hora(valor):
+    if isinstance(valor, timedelta):
+        total_segundos = int(valor.total_seconds())
+        horas = total_segundos // 3600
+        minutos = (total_segundos % 3600) // 60
+
+        return f"{horas:02d}: {minutos:02d}"
+    return str (valor) [:5]
+
+@app.route("/reservas/<int:id_reserva>/cancelar", methods=["POST"])
+@login_obrigatorio
+def cancelar_reserva(id_reserva):
+    id_usuario = session["id_usuario"]
+
+    conexao = None
+    cursor = None
+
+    try:
+        conexao = conectar_banco()
+        cursor = conexao.cursor()
+
+        cursor.execute("""
+                UPDATE reserva
+                SET status = 'Cancelada'
+                WHERE id_reserva = %s
+                    AND id_usuario = %s
+                    AND status = 'Confirmada'
+                    """, (id_reserva, id_usuario))
+        if cursor.rowcount == 0:
+            conexao.rollback()
+
+            flash("Reserva não encontrada", "warning")
+
+            return redirect( url_for("minhas_reservas"))
+
+        conexao.commit()
+
+        flash("Reserva cancelada com sucesso!", "success")
+        return redirect( url_for("minhas_reservas"))
+
+    except Exception:
+        if conexao is not None:
+            conexao.rollback()
+            app.logger.exception("Erro ao cancelar a reserva")
+            flash("Não foi possivel cancelar a reserva", "danger")
+            return redirect( url_for("minhas_reservas"))
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conexao is not None:
+            conexao.close()
+
+@app.route("/todas_reservas")
+@perfil_obrigatorio(SUPERUSUARIO, ADMINISTRATIVO)
+def todas_reservas():
+    conexao = None
+    cursor = None
+    try:
+        conexao = conectar_banco()
+        cursor = conexao.cursor(dictionary=True)
+        cursor.execute("""
+                SELECT
+                    r.id_reserva,
+                    u.nome AS nome_usuario,
+                    s.nome AS nome_sala,
+                    r.data_reserva,
+                    r.horrio_inicio,
+                    r.horario_fim,
+                    r.finalidade,
+                    r.status
+                    FROM reserva r
+                    INNER JOIN usuario u
+                        ON r.id_usuario = u.id_usuario
+                    INNER JOIN sala s
+                        ON r.id_sala = s.id_sala
+                    ORDER BY
+                        r.data_reserva DESC,
+                        r.horario_inicio DESC
+                    """)
+        reservas = cursor.fetchall()
+        return render_template("todas_reservas.html", reservas=reservas)
+
+    except Exception:
+        app.logger.exception(
+            "Erro ao consultar todas as reservas.", "danger"
+        )
+        flash("Não foi possivel consultar as reservas.", "danger")
+        return redirect(url_for("dashboard"))
+    finally:
+        if cursor is not None:
+            cursor.close()
+
+        if conexao is not None:
+            conexao.close()
 
 if __name__ == "__main__":
     app.run(debug=True)
