@@ -39,7 +39,7 @@
                         {% for reserva in reservas %}
                         <tr>
                             <td>{{ reserva.id_reserva }}</td>
-                            <td>{{ reserva.nome_usuario }}</td>
+                            <td>{{ reserva.nome }}</td>
                             <td>{{ reserva.nome_sala }}</td>
                             <td>{{ reserva.data_reserva.strftime('%d/%m/%Y') }}</td>
                             <td>{{ reserva.horario_inicio }}</td>

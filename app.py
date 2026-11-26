@@ -17,9 +17,9 @@ app.secret_key = os.environ["FLASK_SECRET_KEY"]
 if not app.secret_key:
     raise RuntimeError("Configure a CHAVE SECRETA no arquivo .env")
 
-SUPERUSUARIO = 1
-ADMINISTRATIVO = 2
-DOCENTE = 3
+SUPERUSUARIO = 4
+ADMINISTRATIVO = 1
+DOCENTE = 2
 
 def login_obrigatorio(funcao):
     @wraps(funcao)
@@ -332,9 +332,44 @@ def editar_reserva(id_reserva):
 
     try:
         conexao = conectar_banco()
-        conexao.start_transaction()
         cursor = conexao.cursor(dictionary=True)
 
+        # Busca a reserva do usuário
+        cursor.execute("""
+            SELECT *
+            FROM reserva
+            WHERE id_reserva = %s
+            AND id_usuario = %s
+            AND status = 'Confirmada'
+        """, (id_reserva, id_usuario))
+
+        reserva = cursor.fetchone()
+
+        if reserva is None:
+            flash("Reserva não encontrada ou sem permissão", "danger")
+            return redirect(url_for("minhas_reservas"))
+
+        # Carrega as salas disponíveis
+        cursor.execute("""
+            SELECT id_sala, nome_sala
+            FROM sala
+            WHERE disponibilidade = 1
+            ORDER BY nome_sala
+        """)
+        salas = cursor.fetchall()
+
+        # Quando abrir a página
+        if request.method == "GET":
+            reserva["horario_inicio"] = formatar_hora(reserva["horario_inicio"])
+            reserva["horario_fim"] = formatar_hora(reserva["horario_fim"])
+
+            return render_template(
+                "editar_reserva.html",
+                reserva=reserva,
+                salas=salas
+            )
+
+        # Quando enviar o formulário
         id_sala = request.form.get("id_sala", type=int)
         data_reserva = request.form.get("data_reserva", "")
         horario_inicio = request.form.get("horario_inicio")
@@ -366,9 +401,18 @@ def editar_reserva(id_reserva):
         flash("Reserva atualizada com sucesso!", "success")
         return redirect(url_for("minhas_reservas"))
 
+    except Exception:
+        if conexao is not None:
+            conexao.rollback()
+
+        app.logger.exception("Erro ao editar reserva")
+        flash("Não foi possível atualizar a reserva.", "danger")
+        return redirect(url_for("minhas_reservas"))
+
     finally:
         if cursor is not None:
             cursor.close()
+
         if conexao is not None:
             conexao.close()
 
@@ -435,10 +479,10 @@ def todas_reservas():
         cursor.execute("""
                 SELECT
                     r.id_reserva,
-                    u.nome AS nome_usuario,
-                    s.nome AS nome_sala,
+                    u.nome AS nome,
+                    s.nome_sala AS nome_sala,
                     r.data_reserva,
-                    r.horrio_inicio,
+                    r.horario_inicio,
                     r.horario_fim,
                     r.finalidade,
                     r.status
